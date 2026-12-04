@@ -26,16 +26,16 @@ st.markdown(
     """
     <style>
       .block-container {
-        padding-top: 1.25rem !important;
+        padding-top: 3rem !important;
         padding-bottom: 1.5rem !important;
       }
       .app-header {
         margin-bottom: 0.65rem;
       }
       .app-title {
-        font-size: 23px;
+        font-size: 22px;
         font-weight: 600;
-        line-height: 1.25;
+        line-height: 1.3;
         margin: 0 0 2px 0;
         color: inherit;
       }
