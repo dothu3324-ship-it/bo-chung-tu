@@ -1,3 +1,4 @@
+import importlib
 import io
 import os
 import tempfile
@@ -5,6 +6,31 @@ import zipfile
 
 import pandas as pd
 import streamlit as st
+
+import doc_docx
+import doc_excel
+import doc_pdf
+import doc_registry
+import invoice_core
+import vn_utils
+
+# Tự động nạp lại các module nội bộ khi Streamlit Cloud hot-reload sau git pull
+_LOCAL_MODS = (vn_utils, doc_excel, doc_docx, doc_pdf, invoice_core, doc_registry)
+_prev_mtimes: dict[str, float] = getattr(st, "_local_mod_mtimes", {})
+_cur_mtimes = {
+    m.__name__: os.path.getmtime(m.__file__)
+    for m in _LOCAL_MODS
+    if getattr(m, "__file__", None) and os.path.exists(m.__file__)
+}
+_needs_reload = (
+    not hasattr(invoice_core, "is_household_business")
+    or not hasattr(invoice_core, "should_apply_vat")
+    or any(_prev_mtimes.get(k) != v for k, v in _cur_mtimes.items() if k in _prev_mtimes)
+)
+if _needs_reload:
+    for _m in _LOCAL_MODS:
+        importlib.reload(_m)
+setattr(st, "_local_mod_mtimes", _cur_mtimes)
 
 from doc_registry import DOCUMENT_REGISTRY
 from invoice_core import (
