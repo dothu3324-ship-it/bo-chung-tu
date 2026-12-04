@@ -1,0 +1,24 @@
+{
+  "0202158504": {
+    "name": "CÔNG TY TNHH THỊNH HƯỜNG",
+    "tax": "0202158504",
+    "address": "Số 80 Tôn Đản, Phường Hồng Bàng, Thành phố Hải Phòng, Việt Nam",
+    "tel": "",
+    "email": "",
+    "account": "26826866666",
+    "bank": "Á Châu - ACB Bank Hải Phòng",
+    "template_xlsx": "templates/Mau_Bao_Gia.xlsx",
+    "template_docx": "templates/Mau_DNTT.docx"
+  },
+  "0202085278": {
+    "name": "CÔNG TY TNHH THƯƠNG MẠI DỊCH VỤ THANH BÁU",
+    "tax": "0202085278",
+    "address": "Số 5B/285 Lán Bè, Phường An Biên, Thành Phố Hải Phòng, Việt Nam",
+    "tel": "02253.838605",
+    "email": "vattuthietbi.thanhbau@gmail.com",
+    "account": "02066012090880",
+    "bank": "TMCP Hàng Hải Việt Nam",
+    "template_xlsx": "templates/Mau_Bao_Gia.xlsx",
+    "template_docx": "templates/Mau_DNTT.docx"
+  }
+}
