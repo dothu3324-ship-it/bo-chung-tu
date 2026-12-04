@@ -3,3 +3,4 @@ pypdf
 openpyxl
 python-docx
 pandas
+reportlab
