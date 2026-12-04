@@ -1,3 +1,4 @@
+import math
 import os
 import re
 import json
@@ -6,6 +7,7 @@ from datetime import datetime, timedelta
 from pypdf import PdfReader
 import openpyxl
 from openpyxl.styles import Alignment
+from openpyxl.utils import column_index_from_string, get_column_letter
 import docx
 
 
@@ -14,6 +16,19 @@ TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
 CONFIG_FILE = os.path.join(BASE_DIR, "sellers_config.json")
 DEFAULT_TEMPLATE_XLSX = os.path.join(TEMPLATES_DIR, "Mau_Bao_Gia.xlsx")
 DEFAULT_TEMPLATE_DOCX = os.path.join(TEMPLATES_DIR, "Mau_DNTT.docx")
+
+# Các nhãn trường phổ biến trên hóa đơn điện tử dùng để nhận biết điểm dừng khi nối dòng
+FIELD_LABEL_RE = re.compile(
+    r"^(?:"
+    r"Đơn vị bán hàng|Người bán hàng|Mã số thuế|Địa chỉ|Điện thoại|Tel|Fax|Website|Email|"
+    r"Số tài khoản|Ngân hàng|Họ tên người mua|Tên đơn vị|Hình thức thanh toán|"
+    r"Ghi chú|STT|\(No\.\)|Ngày\s*\(date\)|Ký hiệu|Số\s*\(No\.\)|"
+    r"Cộng tiền hàng|Thuế suất|TỔNG CỘNG|Số tiền viết bằng chữ|"
+    r"Người mua hàng|Người bán hàng|Ký bởi|Ký ngày|Mã của cơ quan thuế|"
+    r"Đơn vị cung cấp|Tra cứu hóa đơn"
+    r")\b",
+    re.IGNORECASE,
+)
 
 
 def resolve_template_path(path: str, default_path: str) -> str:
@@ -64,6 +79,30 @@ def save_sellers_config(data: dict, path: str = CONFIG_FILE):
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
+def _collect_multiline_matches(lines: list[str], pattern: re.Pattern) -> list[str]:
+    """Extract all matches of `pattern` across `lines`, appending continuation lines
+    that do not start with another known invoice field label."""
+    results = []
+    n = len(lines)
+    for i, line in enumerate(lines):
+        m = pattern.search(line)
+        if not m:
+            continue
+        val = m.group(1).strip().strip(":")
+        j = i + 1
+        while j < n:
+            nxt = lines[j].strip()
+            if not nxt or FIELD_LABEL_RE.match(nxt):
+                break
+            # Dừng nếu dòng tiếp theo chứa nhãn kèm dấu hai chấm (vd: "Fax:", "Ngân hàng (Bank):")
+            if re.match(r"^[A-Za-zÀ-ỹ\s\(\)\.'-]{2,40}:\s*", nxt) and not re.match(r"^(?:Số|Ngõ|Tổ|Khu|Phường|Quận|Huyện|Thành phố|Tỉnh|CN|Chi nhánh)\b", nxt, re.IGNORECASE):
+                break
+            val = f"{val} {nxt}".strip() if val else nxt
+            j += 1
+        results.append(val)
+    return results
+
+
 def extract_invoice_pdf(pdf_source) -> dict:
     """Extract invoice metadata and line items from a PDF file path or file-like object."""
     reader = PdfReader(pdf_source)
@@ -106,17 +145,21 @@ def extract_invoice_pdf(pdf_source) -> dict:
     seller_tax = tax_codes[0].strip() if len(tax_codes) >= 1 else ""
     buyer_tax = tax_codes[1].strip() if len(tax_codes) >= 2 else ""
 
-    addresses = re.findall(r"Địa chỉ\s*\(Address\)\s*:\s*(.+)", full_text)
+    # Trích xuất Địa chỉ (hỗ trợ nối dòng khi địa chỉ dài bị xuống dòng)
+    addr_pattern = re.compile(r"Địa chỉ\s*(?:\(Address\))?\s*:\s*(.*)")
+    addresses = _collect_multiline_matches(lines, addr_pattern)
     seller_address = addresses[0].strip() if len(addresses) >= 1 else ""
     buyer_address = addresses[1].strip() if len(addresses) >= 2 else ""
 
     accounts = re.findall(r"Số tài khoản\s*\(Account No\.\)\s*:\s*([^\n]+)", full_text)
     seller_acc = ""
     if accounts:
-        seller_acc = re.split(r"Ngân hàng\s*\(Bank\)", accounts[0], maxsplit=1)[0].strip().strip(":")
+        seller_acc = re.split(r"Ngân hàng\s*(?:\(Bank\))?", accounts[0], maxsplit=1)[0].strip().strip(":")
 
-    banks = re.findall(r"Ngân hàng\s*\(Bank\)\s*:\s*([^\n]+)", full_text)
-    seller_bank = banks[0].strip().strip(":") if banks else ""
+    # Trích xuất Ngân hàng (hỗ trợ nối dòng khi tên ngân hàng dài bị xuống dòng)
+    bank_pattern = re.compile(r"Ngân hàng\s*(?:\(Bank\))?\s*:\s*(.*)")
+    banks = _collect_multiline_matches(lines, bank_pattern)
+    seller_bank = banks[0].strip() if banks else ""
 
     # Thông tin người mua
     m_buyer = re.search(r"Tên đơn vị\s*\(Company's name\)\s*:\s*(.+)", full_text)
@@ -210,15 +253,141 @@ def copy_row_style(ws, src_row: int, dst_row: int, max_col: int):
             dst.number_format = src.number_format
 
 
-def replace_text_in_sheet(ws, old_to_new: dict):
+def replace_text_in_sheet(ws, old_to_new: dict, regex_cleanups: list[tuple[re.Pattern, str]] | None = None):
+    valid_keys = sorted((k for k in old_to_new if k), key=len, reverse=True)
+    combined_pat = re.compile("|".join(re.escape(k) for k in valid_keys)) if valid_keys else None
+
     for row in ws.iter_rows():
         for cell in row:
             if isinstance(cell.value, str):
                 val = cell.value
-                for old_s, new_s in old_to_new.items():
-                    if old_s and old_s in val:
-                        val = val.replace(old_s, new_s)
+                if regex_cleanups:
+                    for pat, repl in regex_cleanups:
+                        val = pat.sub(repl, val)
+                if combined_pat:
+                    val = combined_pat.sub(lambda m: old_to_new[m.group(0)], val)
                 cell.value = val
+
+
+def _get_effective_cell_char_width(ws, row_idx: int, col_letter: str) -> float:
+    """Estimate visible character capacity of a cell (including merged horizontal span)."""
+    col_idx = column_index_from_string(col_letter)
+    min_c, max_c = col_idx, col_idx
+    for rng in ws.merged_cells.ranges:
+        if rng.min_row <= row_idx <= rng.max_row and rng.min_col <= col_idx <= rng.max_col:
+            min_c, max_c = rng.min_col, rng.max_col
+            break
+
+    total_width = 0.0
+    for c in range(min_c, max_c + 1):
+        c_letter = get_column_letter(c)
+        w = ws.column_dimensions[c_letter].width
+        total_width += float(w) if w else 10.0
+
+    # Trừ hao cho font chữ lớn / in đậm / padding
+    cell = ws[f"{col_letter}{row_idx}"]
+    font_size = cell.font.size if cell.font and cell.font.size else 11
+    scale = 11.0 / max(font_size, 8.0)
+    return max(12.0, total_width * 0.85 * scale)
+
+
+def auto_fit_row_height(
+    ws,
+    row_idx: int,
+    col_letter: str = "A",
+    min_height: float = 18.0,
+    line_height: float = 16.5,
+):
+    """Enable wrap_text on a cell and adjust row height to prevent text clipping."""
+    cell = ws[f"{col_letter}{row_idx}"]
+    text = "" if cell.value is None else str(cell.value).strip()
+
+    orig_align = cell.alignment
+    h_align = orig_align.horizontal if orig_align and orig_align.horizontal else "left"
+    cell.alignment = Alignment(horizontal=h_align, vertical="center", wrap_text=True)
+
+    if not text:
+        return
+
+    char_cap = _get_effective_cell_char_width(ws, row_idx, col_letter)
+    total_lines = 0
+    for paragraph in text.splitlines():
+        p_len = len(paragraph.strip())
+        total_lines += max(1, math.ceil(p_len / char_cap))
+
+    font_size = cell.font.size if cell.font and cell.font.size else 11
+    effective_line_h = max(line_height, font_size * 1.45)
+    ws.row_dimensions[row_idx].height = max(min_height, total_lines * effective_line_h + 4.0)
+
+
+def _build_seller_replacements(seller: dict) -> tuple[dict, list[tuple[re.Pattern, str]]]:
+    """Build exact string replacements and regex cleanups so empty fields never retain sample data."""
+    s_name = (seller.get("name") or "").strip()
+    s_addr = (seller.get("address") or "").strip()
+    s_tel = (seller.get("tel") or "").strip()
+    s_email = (seller.get("email") or "").strip()
+    s_acc = (seller.get("account") or "").strip()
+    s_bank = (seller.get("bank") or "").strip()
+
+    replacements = {}
+    regex_cleanups: list[tuple[re.Pattern, str]] = []
+
+    if s_name:
+        replacements["CÔNG TY TNHH THỊNH HƯỜNG"] = s_name
+        replacements["Công ty Thịnh Hường"] = s_name
+    else:
+        replacements["CÔNG TY TNHH THỊNH HƯỜNG"] = ""
+        replacements["Công ty Thịnh Hường"] = ""
+
+    # Thay chuỗi dài hơn trước để tránh lặp ", Việt Nam"
+    if s_addr:
+        replacements["Số 80 Tôn Đản, Phường Hồng Bàng, Thành phố Hải Phòng, Việt Nam"] = s_addr
+        replacements["Số 80 Tôn Đản, Phường Hồng Bàng, Thành phố Hải Phòng"] = s_addr
+    else:
+        regex_cleanups.append((
+            re.compile(r"Địa chỉ\s*:\s*Số 80 Tôn Đản, Phường Hồng Bàng, Thành phố Hải Phòng(?:,\s*Việt Nam)?", re.IGNORECASE),
+            "",
+        ))
+        replacements["Số 80 Tôn Đản, Phường Hồng Bàng, Thành phố Hải Phòng, Việt Nam"] = ""
+        replacements["Số 80 Tôn Đản, Phường Hồng Bàng, Thành phố Hải Phòng"] = ""
+
+    if s_tel:
+        replacements["0333.636.699"] = s_tel
+    else:
+        regex_cleanups.append((
+            re.compile(r"Điện thoại\s*:\s*0333\.636\.699\s*", re.IGNORECASE),
+            "",
+        ))
+        replacements["0333.636.699"] = ""
+
+    if s_email:
+        replacements["vongbithinhhuong@gmail.com"] = s_email
+    else:
+        regex_cleanups.append((
+            re.compile(r"\s*Email\s*:\s*vongbithinhhuong@gmail\.com\s*", re.IGNORECASE),
+            "",
+        ))
+        replacements["vongbithinhhuong@gmail.com"] = ""
+
+    if s_acc:
+        replacements["26826866666"] = s_acc
+    else:
+        regex_cleanups.append((
+            re.compile(r"(?:Số\s*)?Tài khoản\s*:\s*26826866666\s*", re.IGNORECASE),
+            "",
+        ))
+        replacements["26826866666"] = ""
+
+    if s_bank:
+        replacements["Á Châu - ACB Bank Hải Phòng"] = s_bank
+    else:
+        regex_cleanups.append((
+            re.compile(r"\s*Ngân hàng\s*(?:\(Bank\))?\s*:\s*Á Châu - ACB Bank Hải Phòng\s*", re.IGNORECASE),
+            "",
+        ))
+        replacements["Á Châu - ACB Bank Hải Phòng"] = ""
+
+    return replacements, regex_cleanups
 
 
 def generate_excel_docs(
@@ -233,28 +402,31 @@ def generate_excel_docs(
     day, month, year = data["day"], data["month"], data["year"]
     items = data["items"]
 
-    seller_replacements = {}
-    if seller.get("name"):
-        seller_replacements["CÔNG TY TNHH THỊNH HƯỜNG"] = seller["name"]
-        seller_replacements["Công ty Thịnh Hường"] = seller["name"]
-    if seller.get("address"):
-        seller_replacements["Số 80 Tôn Đản, Phường Hồng Bàng, Thành phố Hải Phòng"] = seller["address"]
-    if seller.get("tel"):
-        seller_replacements["0333.636.699"] = seller["tel"]
-    if seller.get("email"):
-        seller_replacements["vongbithinhhuong@gmail.com"] = seller["email"]
-    if seller.get("account"):
-        seller_replacements["26826866666"] = seller["account"]
-    if seller.get("bank"):
-        seller_replacements["Á Châu - ACB Bank Hải Phòng"] = seller["bank"]
+    seller_replacements, regex_cleanups = _build_seller_replacements(seller)
+    s_tel = (seller.get("tel") or "").strip()
+    s_email = (seller.get("email") or "").strip()
+    s_acc = (seller.get("account") or "").strip()
+    s_bank = (seller.get("bank") or "").strip()
 
+    # ==========================
     # 1. XỬ LÝ SHEET BBBG
+    # ==========================
     if "BBBG" in wb.sheetnames and export_bbbg:
         ws = wb["BBBG"]
-        replace_text_in_sheet(ws, seller_replacements)
+        replace_text_in_sheet(ws, seller_replacements, regex_cleanups)
         ws["C6"] = f"Hải Phòng, ngày {day} tháng {month} năm {year}"
         ws["A11"] = f"BÊN NHẬN: {data['buyer_name']}"
         ws["A12"] = f"Địa chỉ: {data['buyer_address']}"
+
+        # Merge A12:G12 nếu chưa merge để địa chỉ bên nhận hiển thị hết chiều rộng khi wrap_text
+        if "A12:G12" not in [str(r) for r in ws.merged_cells.ranges]:
+            ws.merge_cells("A12:G12")
+
+        # Bật wrap_text và tự tính chiều cao cho thông tin bên giao & bên nhận
+        auto_fit_row_height(ws, 7, "A", min_height=19.5)
+        auto_fit_row_height(ws, 8, "A", min_height=19.5)
+        auto_fit_row_height(ws, 11, "A", min_height=19.5)
+        auto_fit_row_height(ws, 12, "A", min_height=19.5)
 
         base_capacity = 35
         extra_rows = max(0, len(items) - base_capacity)
@@ -294,12 +466,50 @@ def generate_excel_docs(
         ws[f"D{total_row}"] = f"=SUM(D17:D{end_item_row})"
         ws[f"F{total_row}"] = f"=SUM(F17:F{end_item_row})"
 
+    # ==========================
     # 2. XỬ LÝ SHEET BÁO GIÁ
+    # ==========================
     if "Bao Gia" in wb.sheetnames and export_bg:
         ws = wb["Bao Gia"]
-        replace_text_in_sheet(ws, seller_replacements)
+        replace_text_in_sheet(ws, seller_replacements, regex_cleanups)
+
+        # Dọn gọn dòng 3 (SĐT & Email): ẩn dòng nếu cả hai đều rỗng
+        if not s_tel and not s_email:
+            for col in ("A", "B", "C", "D", "E", "F", "G", "H"):
+                cell = ws[f"{col}3"]
+                if not isinstance(cell, openpyxl.cell.cell.MergedCell):
+                    cell.value = None
+            ws.row_dimensions[3].hidden = True
+        else:
+            if isinstance(ws["A3"].value, str):
+                ws["A3"] = ws["A3"].value.strip()
+            ws.row_dimensions[3].hidden = False
+
+        # Dọn gọn dòng 4 (STK & Ngân hàng): ẩn dòng nếu cả hai đều rỗng
+        if not s_acc and not s_bank:
+            for col in ("A", "B", "C", "D", "E", "F", "G", "H"):
+                cell = ws[f"{col}4"]
+                if not isinstance(cell, openpyxl.cell.cell.MergedCell):
+                    cell.value = None
+            ws.row_dimensions[4].hidden = True
+        else:
+            if isinstance(ws["A4"].value, str):
+                ws["A4"] = ws["A4"].value.strip()
+            ws.row_dimensions[4].hidden = False
+
         ws["A7"] = f"Kính gửi: {data['buyer_name']}"
         ws["A8"] = f"Địa chỉ: {data['buyer_address']}"
+
+        # Bật wrap_text và tự tính lại chiều cao dòng cho tiêu đề người bán (1-4) & khách hàng (7-8)
+        auto_fit_row_height(ws, 1, "A", min_height=28.5)
+        auto_fit_row_height(ws, 2, "A", min_height=18.0)
+        if not ws.row_dimensions[3].hidden:
+            auto_fit_row_height(ws, 3, "A", min_height=18.0)
+        if not ws.row_dimensions[4].hidden:
+            auto_fit_row_height(ws, 4, "A", min_height=18.0)
+        auto_fit_row_height(ws, 7, "A", min_height=24.0)
+        auto_fit_row_height(ws, 8, "A", min_height=24.0)
+        auto_fit_row_height(ws, 10, "A", min_height=19.5)
 
         base_capacity = 35
         extra_rows = max(0, len(items) - base_capacity)
@@ -436,8 +646,6 @@ def generate_dntt_doc(data: dict, output_docx: str):
         t_bank = doc.tables[1]
         if len(t_bank.rows) >= 3:
             set_paragraph_runs(t_bank.cell(0, 1).paragraphs[0], [(s_name, None, None)])
-            if seller.get("account"):
-                set_paragraph_runs(t_bank.cell(1, 1).paragraphs[0], [(seller["account"], True, None)])
-            if seller.get("bank"):
-                set_paragraph_runs(t_bank.cell(2, 1).paragraphs[0], [(seller["bank"], None, None)])
+            set_paragraph_runs(t_bank.cell(1, 1).paragraphs[0], [(seller.get("account", ""), True, None)])
+            set_paragraph_runs(t_bank.cell(2, 1).paragraphs[0], [(seller.get("bank", ""), None, None)])
     doc.save(output_docx)

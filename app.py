@@ -106,7 +106,7 @@ st.divider()
 col_left, col_right = st.columns([1.2, 1], gap="large")
 
 with col_left:
-    st.subheader("2. Xem & chỉnh sửa thông tin hóa đơn")
+    st.subheader("2. Thông tin người bán & chứng từ")
     options = {
         fkey: f"HĐ {inv['invoice_no'] or '?'} - {inv['buyer_name'] or inv['pdf_path']}"
         for fkey, inv in invoices_list
@@ -119,47 +119,76 @@ with col_left:
     inv = st.session_state.invoices_by_key[selected_key]
     seller = inv["seller"]
 
-    with st.form(key=f"edit_form_{selected_key}"):
-        c1, c2 = st.columns(2)
-        customer_code = c1.text_input("Mã KH (số ĐNTT)", value=inv.get("customer_code", ""))
-        quote_date_str = c2.text_input("Ngày báo giá", value=inv.get("quote_date_str", ""))
+    c1, c2 = st.columns(2)
+    customer_code = c1.text_input(
+        "Mã KH (số ĐNTT)",
+        value=inv.get("customer_code", ""),
+        key=f"customer_code_{selected_key}",
+    )
+    quote_date_str = c2.text_input(
+        "Ngày báo giá",
+        value=inv.get("quote_date_str", ""),
+        key=f"quote_date_str_{selected_key}",
+    )
 
-        seller_name = st.text_input("Tên người bán", value=seller.get("name", ""))
-        c3, c4 = st.columns(2)
-        seller_tax = c3.text_input("MST người bán", value=seller.get("tax", ""))
-        seller_tel = c4.text_input("Điện thoại", value=seller.get("tel", ""))
+    seller_name = st.text_input(
+        "Tên người bán",
+        value=seller.get("name", ""),
+        key=f"seller_name_{selected_key}",
+    )
+    c3, c4 = st.columns(2)
+    seller_tax = c3.text_input(
+        "MST người bán",
+        value=seller.get("tax", ""),
+        key=f"seller_tax_{selected_key}",
+    )
+    seller_tel = c4.text_input(
+        "Điện thoại",
+        value=seller.get("tel", ""),
+        key=f"seller_tel_{selected_key}",
+    )
 
-        seller_address = st.text_input("Địa chỉ người bán", value=seller.get("address", ""))
-        seller_email = st.text_input("Email", value=seller.get("email", ""))
+    seller_address = st.text_input(
+        "Địa chỉ người bán",
+        value=seller.get("address", ""),
+        key=f"seller_address_{selected_key}",
+    )
+    seller_email = st.text_input(
+        "Email",
+        value=seller.get("email", ""),
+        key=f"seller_email_{selected_key}",
+    )
 
-        c5, c6 = st.columns(2)
-        seller_account = c5.text_input("Số tài khoản", value=seller.get("account", ""))
-        seller_bank = c6.text_input("Ngân hàng", value=seller.get("bank", ""))
+    c5, c6 = st.columns(2)
+    seller_account = c5.text_input(
+        "Số tài khoản",
+        value=seller.get("account", ""),
+        key=f"seller_account_{selected_key}",
+    )
+    seller_bank = c6.text_input(
+        "Ngân hàng",
+        value=seller.get("bank", ""),
+        key=f"seller_bank_{selected_key}",
+    )
 
-        b1, b2 = st.columns(2)
-        btn_apply = b1.form_submit_button("Áp dụng cho hóa đơn này", use_container_width=True)
-        btn_save_cfg = b2.form_submit_button("Lưu cấu hình người bán (theo MST)", use_container_width=True)
+    # Cập nhật trực tiếp vào hóa đơn đang chọn ngay khi người dùng chỉnh sửa
+    inv["customer_code"] = customer_code.strip()
+    inv["quote_date_str"] = quote_date_str.strip()
+    seller["name"] = seller_name.strip()
+    seller["tax"] = seller_tax.strip()
+    seller["address"] = seller_address.strip()
+    seller["tel"] = seller_tel.strip()
+    seller["email"] = seller_email.strip()
+    seller["account"] = seller_account.strip()
+    seller["bank"] = seller_bank.strip()
 
-        if btn_apply or btn_save_cfg:
-            inv["customer_code"] = customer_code.strip()
-            inv["quote_date_str"] = quote_date_str.strip()
-            seller["name"] = seller_name.strip()
-            seller["tax"] = seller_tax.strip()
-            seller["address"] = seller_address.strip()
-            seller["tel"] = seller_tel.strip()
-            seller["email"] = seller_email.strip()
-            seller["account"] = seller_account.strip()
-            seller["bank"] = seller_bank.strip()
-
-            if btn_save_cfg:
-                if not seller["tax"]:
-                    st.warning("Cần có Mã số thuế người bán để lưu cấu hình.")
-                else:
-                    st.session_state.sellers_cfg[seller["tax"]] = dict(seller)
-                    save_sellers_config(st.session_state.sellers_cfg)
-                    st.success(f"Đã áp dụng và lưu cấu hình người bán theo MST `{seller['tax']}`.")
-            else:
-                st.success(f"Đã cập nhật thông tin cho HĐ số `{inv['invoice_no']}`.")
+    if st.button("💾 Lưu cấu hình người bán (theo MST)", use_container_width=True):
+        if not seller["tax"]:
+            st.warning("Cần có Mã số thuế người bán để lưu cấu hình.")
+        else:
+            st.session_state.sellers_cfg[seller["tax"]] = dict(seller)
+            save_sellers_config(st.session_state.sellers_cfg)
+            st.success(f"Đã lưu cấu hình người bán theo MST `{seller['tax']}`.")
 
     with st.expander(f"Chi tiết hàng hóa ({len(inv['items'])} dòng)"):
         if inv["items"]:
