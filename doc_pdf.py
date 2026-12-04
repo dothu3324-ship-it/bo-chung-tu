@@ -264,20 +264,33 @@ def generate_quote_pdf(
         ]
         rows.append(r_cells)
 
-    # 5. Dòng tổng cuối bảng
+    # 5. Dòng tổng cuối bảng (chỉ hiển thị Thuế GTGT khi người bán là Công ty và có thuế suất > 0%)
+    from invoice_core import should_apply_vat
+
     subtotal = normalize_number(data.get("subtotal", 0)) or calc_sub
-    rate = parse_vat_rate(data.get("vat_rate", ""))
-    v_lbl = vat_label(data.get("vat_rate", ""))
-    vat_amt = normalize_number(data.get("vat_amount", 0)) if data.get("vat_amount") not in (None, "") else (round_half_up(subtotal * rate) if rate is not None else 0)
-    total_pay = normalize_number(data.get("total_payment", 0)) or round_half_up(subtotal + vat_amt)
+    has_vat, rate, v_lbl = should_apply_vat(data)
+    if has_vat and rate is not None:
+        vat_amt = (
+            normalize_number(data.get("vat_amount", 0))
+            if data.get("vat_amount") not in (None, "")
+            else round_half_up(subtotal * rate)
+        )
+        total_pay = normalize_number(data.get("total_payment", 0)) or round_half_up(subtotal + vat_amt)
+        summary_rows = [
+            ("Cộng tiền dịch vụ" if is_service else "Cộng tiền hàng", subtotal),
+            (f"Thuế GTGT ({v_lbl})", vat_amt),
+            ("TỔNG CỘNG THANH TOÁN", total_pay),
+        ]
+    else:
+        total_pay = subtotal if subtotal else normalize_number(data.get("total_payment", 0))
+        summary_rows = [
+            ("Cộng tiền dịch vụ" if is_service else "Cộng tiền hàng", subtotal),
+            ("TỔNG CỘNG THANH TOÁN", total_pay),
+        ]
 
     ncols = len(headers)
     summary_start = len(rows)
-    for lbl, val in [
-        ("Cộng tiền dịch vụ" if is_service else "Cộng tiền hàng", subtotal),
-        (f"Thuế GTGT ({v_lbl})", vat_amt),
-        ("TỔNG CỘNG THANH TOÁN", total_pay),
-    ]:
+    for lbl, val in summary_rows:
         s_row = [Paragraph(f"<b>{_esc(lbl)}</b>", st["td_rb"])] + [""] * (ncols - 2) + [Paragraph(_esc(format_vn_number(val)), st["td_rb"])]
         rows.append(s_row)
 

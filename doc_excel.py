@@ -330,23 +330,24 @@ def generate_quote_excel(
         ws.row_dimensions[row].height = 20.5
         row += 1
 
+    from invoice_core import should_apply_vat
+
     row_sub = row
     sub_formula = f"=SUM({amt_col_letter}{start_item_row}:{amt_col_letter}{end_item_row})" if items else 0
     _write_summary_row("Cộng tiền dịch vụ" if is_service else "Cộng tiền hàng", sub_formula)
 
-    rate = parse_vat_rate(data.get("vat_rate", ""))
-    v_lbl = vat_label(data.get("vat_rate", ""))
-    row_vat = row
-    if rate is not None:
+    has_vat, rate, v_lbl = should_apply_vat(data)
+    if has_vat and rate is not None:
+        row_vat = row
         vat_formula = f"=ROUND({amt_col_letter}{row_sub}*{rate},0)" if items else 0
         _write_summary_row(f"Thuế GTGT ({v_lbl})", vat_formula)
+        _write_summary_row("TỔNG CỘNG THANH TOÁN", f"={amt_col_letter}{row_sub}+{amt_col_letter}{row_vat}")
     else:
-        _write_summary_row(f"Thuế GTGT ({v_lbl})", 0)
-
-    _write_summary_row("TỔNG CỘNG THANH TOÁN", f"={amt_col_letter}{row_sub}+{amt_col_letter}{row_vat}")
+        _write_summary_row("TỔNG CỘNG THANH TOÁN", f"={amt_col_letter}{row_sub}")
 
     # Dòng Bằng chữ
-    amount_words = (data.get("amount_words") or "").strip() or number_to_vietnamese_words(data.get("total_payment", 0))
+    fallback_total = data.get("total_payment", 0) if has_vat else (data.get("subtotal", 0) or data.get("total_payment", 0))
+    amount_words = (data.get("amount_words") or "").strip() or number_to_vietnamese_words(fallback_total)
     row = _write_merged_line(
         ws, row, 1, last_col, f"Bằng chữ: {amount_words}.", col_widths, font=FONT_ITALIC, base_height=19.5
     )

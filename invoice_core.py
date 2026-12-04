@@ -87,30 +87,58 @@ def _clean_field(value: str) -> str:
     return s
 
 
-def recompute_totals(inv: dict) -> dict:
+_HOUSEHOLD_RE = re.compile(r"^(?:HỘ\s+KINH\s+DOANH|HO\s+KINH\s+DOANH|HKD)\b", re.IGNORECASE)
+
+
+def is_household_business(seller_name: str) -> bool:
+    """Nhận diện người bán là Hộ kinh doanh (không tách thuế GTGT trên báo giá)."""
+    return bool(_HOUSEHOLD_RE.match((seller_name or "").strip()))
+
+
+def should_apply_vat(inv: dict) -> tuple[bool, float | None, str]:
+    """Chỉ áp dụng thuế GTGT khi người bán không phải Hộ kinh doanh, được bật áp dụng thuế,
+    và có thuế suất hợp lệ > 0%."""
+    seller_name = ((inv.get("seller") or {}).get("name") or "").strip()
+    if is_household_business(seller_name):
+        return False, None, ""
+    if inv.get("apply_vat") is False:
+        return False, None, ""
+    raw_rate = (inv.get("vat_rate") or "").strip()
+    rate = parse_vat_rate(raw_rate)
+    if rate is None or rate <= 0:
+        return False, None, ""
+    return True, rate, vat_label(raw_rate)
+
+
+def recompute_totals(inv: dict, force_recalc: bool = False) -> dict:
     """Đồng bộ tổng tiền hàng, VAT, tổng thanh toán và số tiền bằng chữ."""
     items = inv.get("items") or []
     calc_sub = sum(normalize_number(it.get("amount", 0)) for it in items)
-    subtotal = normalize_number(inv.get("subtotal", 0)) or calc_sub
-    rate = parse_vat_rate(inv.get("vat_rate", ""))
+    subtotal = calc_sub if (force_recalc and items) else (normalize_number(inv.get("subtotal", 0)) or calc_sub)
 
-    vat_amount = inv.get("vat_amount")
-    if vat_amount is None or vat_amount == "":
-        vat_amount = round_half_up(subtotal * rate) if rate is not None else 0
+    has_vat, rate, v_lbl = should_apply_vat(inv)
+    if has_vat and rate is not None:
+        inv["apply_vat"] = True
+        inv["vat_rate"] = v_lbl
+        if force_recalc or inv.get("vat_amount") in (None, ""):
+            vat_amount = round_half_up(subtotal * rate)
+        else:
+            vat_amount = normalize_number(inv.get("vat_amount"))
+        if force_recalc or not inv.get("total_payment"):
+            total_payment = round_half_up(subtotal + vat_amount)
+        else:
+            total_payment = normalize_number(inv.get("total_payment"))
     else:
-        vat_amount = normalize_number(vat_amount)
-
-    total_payment = inv.get("total_payment")
-    if not total_payment:
-        total_payment = round_half_up(subtotal + vat_amount)
-    else:
-        total_payment = normalize_number(total_payment)
+        inv["apply_vat"] = False
+        inv["vat_rate"] = ""
+        vat_amount = 0
+        total_payment = subtotal if subtotal else normalize_number(inv.get("total_payment", 0))
 
     inv["subtotal"] = subtotal
     inv["vat_amount"] = vat_amount
     inv["total_payment"] = total_payment
     inv["total_payment_str"] = format_vn_number(total_payment)
-    if not (inv.get("amount_words") or "").strip():
+    if force_recalc or not (inv.get("amount_words") or "").strip():
         inv["amount_words"] = number_to_vietnamese_words(total_payment)
     else:
         inv["amount_words"] = inv["amount_words"].strip().rstrip(".")
@@ -174,7 +202,9 @@ def _build_invoice_dict(
         "export_reason": f"Xuất bán hàng theo HĐ số {inv_no_clean} ngày {fmt_date(inv_date)}" if inv_no_clean else "Xuất bán hàng hóa",
         "attached_docs": f"01 Hóa đơn số {inv_no_clean} ngày {fmt_date(inv_date)}" if inv_no_clean else "",
         "items": items,
-        "vat_rate": vat_label(vat_rate) if vat_rate else "8%",
+        "apply_vat": (not is_household_business(seller.get("name", "")))
+        and ((parse_vat_rate(vat_rate) or 0) > 0),
+        "vat_rate": vat_label(vat_rate) if (parse_vat_rate(vat_rate) or 0) > 0 else "",
         "subtotal": subtotal if subtotal is not None else 0,
         "vat_amount": vat_amount if vat_amount is not None else "",
         "total_payment": total_payment if total_payment is not None else 0,
@@ -344,7 +374,7 @@ def extract_invoice_xml(xml_source) -> dict:
         buyer_tel=buyer_tel,
         buyer_email=buyer_email,
         items=items,
-        vat_rate=xml_vat_rate or "8%",
+        vat_rate=xml_vat_rate,
         subtotal=subtotal if subtotal else None,
         vat_amount=vat_amount if _child_text(ttoan, "TgTThue") != "" else None,
         total_payment=total_payment if total_payment else None,
@@ -459,8 +489,8 @@ def extract_invoice_pdf(pdf_source) -> dict:
     m_contact = re.search(r"Họ tên người mua hàng\s*(?:\(Customer's name\))?\s*:\s*([^\n]*)", full_text)
     buyer_contact = _clean_field(m_contact.group(1)) if m_contact else ""
 
-    m_vat_rate = re.search(r"Thuế suất GTGT\s*(?:\(VAT rate\))?\s*:\s*(\d+%|\w+)", full_text)
-    vat_rate = m_vat_rate.group(1) if m_vat_rate else "8%"
+    m_vat_rate = re.search(r"Thuế suất GTGT\s*(?:\(VAT rate\))?\s*:\s*(\d+(?:[.,]\d+)?%|\w+)", full_text)
+    vat_rate = m_vat_rate.group(1) if m_vat_rate else ""
 
     m_sub = re.search(r"Cộng tiền hàng\s*(?:\(Total amount\))?\s*:\s*([\d\.,]+)", full_text)
     subtotal = parse_vn_number(m_sub.group(1)) if m_sub else None
@@ -566,6 +596,8 @@ __all__ = [
     "CONFIG_FILE",
     "FONTS_DIR",
     "make_short_code",
+    "is_household_business",
+    "should_apply_vat",
     "load_sellers_config",
     "save_sellers_config",
     "recompute_totals",

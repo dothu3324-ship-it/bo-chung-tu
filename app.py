@@ -7,7 +7,13 @@ import pandas as pd
 import streamlit as st
 
 from doc_registry import DOCUMENT_REGISTRY
-from invoice_core import extract_invoice, load_sellers_config, save_sellers_config
+from invoice_core import (
+    extract_invoice,
+    is_household_business,
+    load_sellers_config,
+    recompute_totals,
+    save_sellers_config,
+)
 
 st.set_page_config(
     page_title="Xuất Bộ Chứng Từ Hóa Đơn",
@@ -135,6 +141,7 @@ summary_rows = [
         "Ngày": f"{inv['day']}/{inv['month']}/{inv['year']}",
         "Mã KH": inv["customer_code"],
         "Khách hàng": inv["buyer_name"],
+        "Thuế GTGT": inv["vat_rate"] if inv.get("apply_vat") and inv.get("vat_rate") else "Không",
         "Tổng tiền (VNĐ)": inv["total_payment_str"],
         "SL dòng": len(inv["items"]),
     }
@@ -249,6 +256,38 @@ with col_left:
     seller["rep"] = seller_rep.strip()
     seller["account"] = seller_account.strip()
     seller["bank"] = seller_bank.strip()
+
+    # Tùy chỉnh bật/tắt Thuế GTGT cho từng hóa đơn (mặc định tắt với Hộ kinh doanh / hóa đơn không có thuế)
+    is_hkd = is_household_business(seller["name"])
+    cv1, cv2 = st.columns([1.2, 1])
+    if is_hkd:
+        cv1.checkbox("Áp dụng thuế GTGT trên báo giá", value=False, disabled=True, key=f"vat_hkd_{selected_key}")
+        cv2.caption("Hộ kinh doanh — không tách thuế GTGT")
+        new_apply_vat = False
+        new_vat_rate = ""
+    else:
+        new_apply_vat = cv1.checkbox(
+            "Áp dụng thuế GTGT trên báo giá",
+            value=bool(inv.get("apply_vat", False)),
+            key=f"apply_vat_{selected_key}",
+        )
+        if new_apply_vat:
+            new_vat_rate = cv2.text_input(
+                "Thuế suất GTGT",
+                value=inv.get("vat_rate") or "8%",
+                placeholder="vd: 8%, 10%",
+                key=f"vat_rate_{selected_key}",
+                label_visibility="collapsed",
+            ).strip()
+        else:
+            new_vat_rate = ""
+
+    prev_apply = bool(inv.get("apply_vat", False))
+    prev_rate = (inv.get("vat_rate") or "").strip()
+    if (new_apply_vat != prev_apply) or (new_vat_rate != prev_rate):
+        inv["apply_vat"] = new_apply_vat
+        inv["vat_rate"] = new_vat_rate
+        recompute_totals(inv, force_recalc=True)
 
 # ---------------------------------------------------------
 # 3. Chọn loại chứng từ & Xuất file (Registry độc lập)
