@@ -634,20 +634,13 @@ def generate_dntt_pdf(
     serial = (data.get("serial") or "").strip()
     dntt_no = (data.get("dntt_no") or "").strip()
 
-    # 1. Header 2 cột (9.5cm + 8.0cm = 17.5cm)
+    # 1. Header 2 cột (8.75cm + 8.75cm = 17.5cm), căn giữa cân đối
     left_box = []
     if s_name:
-        left_box.append(Paragraph(f"<b>{_esc(s_name.upper())}</b>", st["bold"]))
-    if s_addr:
-        left_box.append(Paragraph(f"<b>Địa chỉ:</b> {_esc(s_addr)}", st["normal"]))
-    if s_tax:
-        left_box.append(Paragraph(f"<b>MST:</b> {_esc(s_tax)}", st["normal"]))
-    contact_bits = [f"{k}: {v}" for k, v in (("ĐT", s_tel), ("Email", s_email)) if v]
-    if contact_bits:
-        left_box.append(Paragraph(_esc(" | ".join(contact_bits)), st["normal"]))
+        left_box.append(Paragraph(f"<b>{_esc(s_name.upper())}</b>", st["bold_c"]))
     if dntt_no:
         left_box.append(Spacer(1, 3))
-        left_box.append(Paragraph(f"<b>Số: {_esc(dntt_no)}</b>", st["bold"]))
+        left_box.append(Paragraph(f"Số: {_esc(dntt_no)}", st["normal_c"]))
 
     right_box = [
         Paragraph("<b>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</b>", st["bold_c"]),
@@ -656,10 +649,10 @@ def generate_dntt_pdf(
         Paragraph(_esc(date_line(city, inv_date)), st["italic_c"]),
     ]
 
-    head_tbl = Table([[left_box or "", right_box]], colWidths=[9.5 * cm, 8.0 * cm])
+    head_tbl = Table([[left_box or "", right_box]], colWidths=[8.75 * cm, 8.75 * cm])
     head_tbl.setStyle(_plain_table_style())
     story.append(head_tbl)
-    story.append(Spacer(1, 14))
+    story.append(Spacer(1, 12))
 
     # 2. Tiêu đề chính
     story.append(Paragraph("GIẤY ĐỀ NGHỊ THANH TOÁN", st["title"]))

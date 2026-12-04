@@ -229,38 +229,32 @@ def generate_dntt_docx(
     dntt_no = (data.get("dntt_no") or "").strip()
 
     # =====================================================================
-    # 1. HEADER: Bên bán (trái 9.5cm) | Quốc hiệu & Ngày tháng (phải 8.0cm)
+    # 1. HEADER: Bên bán (trái 8.75cm, căn giữa) | Quốc hiệu & Ngày tháng (phải 8.75cm, căn giữa)
     # =====================================================================
     t_head = doc.add_table(rows=1, cols=2)
     _set_table_borders(t_head, bordered=False)
-    _set_table_cell_margins(t_head, top=0, bottom=20, left=0, right=40)
-    _set_table_fixed_widths(t_head, [9.5, 8.0])
+    _set_table_cell_margins(t_head, top=0, bottom=20, left=30, right=30)
+    _set_table_fixed_widths(t_head, [8.75, 8.75])
 
     left_lines = []
     if s_name:
-        left_lines.append(([(s_name.upper(), {"size": 10.0, "bold": True})], {"space_after": 2.0}))
-    if s_addr:
-        left_lines.append(([("Địa chỉ: ", {"bold": True}), (s_addr, {})], {"size": 9.5, "space_after": 2.0}))
-    if s_tax:
-        left_lines.append(([("MST: ", {"bold": True}), (s_tax, {})], {"space_after": 2.0}))
-    contact_bits = [f"{k}: {v}" for k, v in (("ĐT", s_tel), ("Email", s_email)) if v]
-    if contact_bits:
-        left_lines.append(([(" | ".join(contact_bits), {"size": 9.5})], {"space_after": 2.0}))
+        left_lines.append((
+            [(s_name.upper(), {"size": 10.0, "bold": True})],
+            {"align": WD_ALIGN_PARAGRAPH.CENTER, "space_after": 3.0, "line_spacing": 1.15},
+        ))
     if dntt_no:
-        left_lines.append(([("Số: ", {"bold": True}), (dntt_no, {"bold": True})], {"space_before": 3.0, "space_after": 0.0}))
+        left_lines.append((
+            [("Số: ", {"size": 10.0}), (dntt_no, {"size": 10.0})],
+            {"align": WD_ALIGN_PARAGRAPH.CENTER, "space_after": 0.0, "line_spacing": 1.15},
+        ))
 
     if left_lines:
-        # Remove unused "size" key from paragraph kwargs if present
-        cleaned_left = []
-        for parts, pk in left_lines:
-            pk = {k: v for k, v in pk.items() if k != "size"}
-            cleaned_left.append((parts, pk))
-        _write_cell_lines(t_head.cell(0, 0), cleaned_left)
+        _write_cell_lines(t_head.cell(0, 0), left_lines)
 
     right_lines = [
-        ([("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", {"size": 9.5, "bold": True})], {"align": WD_ALIGN_PARAGRAPH.CENTER, "space_after": 1.5}),
-        ([("Độc lập - Tự do - Hạnh phúc", {"size": 10.0, "bold": True, "underline": True})], {"align": WD_ALIGN_PARAGRAPH.CENTER, "space_after": 6.0}),
-        ([(date_line(city, inv_date), {"size": 10.0, "italic": True})], {"align": WD_ALIGN_PARAGRAPH.CENTER, "space_after": 0.0}),
+        ([("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", {"size": 10.0, "bold": True})], {"align": WD_ALIGN_PARAGRAPH.CENTER, "space_after": 1.5, "line_spacing": 1.15}),
+        ([("Độc lập - Tự do - Hạnh phúc", {"size": 10.0, "bold": True, "underline": True})], {"align": WD_ALIGN_PARAGRAPH.CENTER, "space_after": 5.0, "line_spacing": 1.15}),
+        ([(date_line(city, inv_date), {"size": 10.0, "italic": True})], {"align": WD_ALIGN_PARAGRAPH.CENTER, "space_after": 0.0, "line_spacing": 1.15}),
     ]
     _write_cell_lines(t_head.cell(0, 1), right_lines)
 
