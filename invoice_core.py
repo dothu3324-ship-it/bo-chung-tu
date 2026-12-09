@@ -508,35 +508,89 @@ def extract_invoice_pdf(pdf_source) -> dict:
     )
     amount_words = m_words.group(1).strip().rstrip(".") if m_words else ""
 
-    # Danh sách hàng hóa
+    # Danh sách hàng hóa (duyệt từng trang để hỗ trợ hóa đơn nhiều trang)
     items: list[dict] = []
-    start_idx, end_idx = -1, len(lines)
-    for i, line in enumerate(lines):
-        if re.match(r"^1\s+2\s+3\s+4\s+5\s+6", line):
-            start_idx = i + 1
-        elif line.startswith("Cộng tiền hàng"):
-            end_idx = i
-            break
+    item_pattern = re.compile(
+        r"^(\d+)\s+(.+?)\s+(\S+)\s+(\d+(?:[.,]\d+)*)\s+(\d+(?:[.,]\d+)*)\s+(\d+(?:[.,]\d+)*)$"
+    )
+    stt_start_pattern = re.compile(r"^(\d+)(?:\s+.*)?$")
+    header_pattern = re.compile(r"^1\s+2\s+3\s+4\s+5\s+6\b")
+    footer_prefixes = (
+        "Đơn vị cung cấp dịch vụ Hóa đơn điện tử",
+        "Tra cứu hóa đơn điện tử",
+        "Mã của cơ quan thuế",
+    )
+    page_marker_pattern = re.compile(r"^(?:\(\s*)?Trang\s+\d+\s*/\s*\d+", re.IGNORECASE)
 
-    if start_idx != -1:
-        item_pattern = re.compile(
-            r"^(\d+)\s+(.+?)\s+(\S+)\s+([\d\.,]+)\s+([\d\.,]+)\s+([\d\.,]+)$"
-        )
-        for line in lines[start_idx:end_idx]:
-            m = item_pattern.match(line)
-            if m:
-                stt, name, unit, qty, price, amount = m.groups()
-                items.append({
-                    "stt": int(stt),
-                    "name": name.strip(),
-                    "spec": "",
-                    "unit": unit.strip(),
-                    "qty": parse_vn_number(qty),
-                    "price": parse_vn_number(price),
-                    "amount": parse_vn_number(amount),
-                })
-            elif items:
-                items[-1]["name"] += " " + line.strip()
+    def _append_item(match):
+        stt, name, unit, qty, price, amount = match.groups()
+        items.append({
+            "stt": int(stt),
+            "name": re.sub(r"\s+", " ", name).strip(),
+            "spec": "",
+            "unit": unit.strip(),
+            "qty": parse_vn_number(qty),
+            "price": parse_vn_number(price),
+            "amount": parse_vn_number(amount),
+        })
+
+    def _flush_pending_to_prev(pending_lines: list[str]):
+        if pending_lines and items:
+            leftover = " ".join(pending_lines).strip()
+            if leftover and not leftover.isdigit():
+                items[-1]["name"] = f"{items[-1]['name']} {leftover}".strip()
+        pending_lines.clear()
+
+    reached_total = False
+    for page in reader.pages:
+        if reached_total:
+            break
+        page_text = page.extract_text() or ""
+        page_lines = [line.strip() for line in page_text.splitlines() if line.strip()]
+        in_table = False
+        pending_lines: list[str] = []
+
+        for line in page_lines:
+            if not in_table:
+                if header_pattern.match(line):
+                    in_table = True
+                continue
+
+            if line.startswith("Cộng tiền hàng"):
+                _flush_pending_to_prev(pending_lines)
+                in_table = False
+                reached_total = True
+                break
+
+            if line.startswith(footer_prefixes) or page_marker_pattern.match(line):
+                _flush_pending_to_prev(pending_lines)
+                in_table = False
+                break
+
+            expected_stt = (items[-1]["stt"] + 1) if items else 1
+            m_direct = item_pattern.match(line)
+
+            if not pending_lines:
+                if m_direct:
+                    _append_item(m_direct)
+                else:
+                    m_stt = stt_start_pattern.match(line)
+                    if m_stt and int(m_stt.group(1)) == expected_stt:
+                        pending_lines.append(line)
+                    elif items:
+                        items[-1]["name"] += " " + line
+            else:
+                if m_direct and int(m_direct.group(1)) == expected_stt:
+                    _flush_pending_to_prev(pending_lines)
+                    _append_item(m_direct)
+                else:
+                    pending_lines.append(line)
+                    m_combined = item_pattern.match(" ".join(pending_lines))
+                    if m_combined:
+                        _append_item(m_combined)
+                        pending_lines.clear()
+
+        _flush_pending_to_prev(pending_lines)
 
     return _build_invoice_dict(
         source_name=source_name,
